@@ -1,54 +1,114 @@
 # Snip
 
-Lightweight Windows region screenshot tool with floating, topmost snip windows.
-Also handles `Ctrl+V` in Explorer / on the Desktop to paste clipboard images as
-files — the kind of thing Linux desktops have done for years.
+A small Windows utility that does two things:
 
-Single-binary, no installer, no telemetry, no background nonsense.
+1. Takes region screenshots and shows them as **floating, always-on-top
+   reference windows** you can resize and zoom on the spot.
+2. Watches for `Ctrl+V` in **Explorer or on the Desktop** and, if the clipboard
+   holds an image but no file, drops it as a `.png` into the active folder.
 
-## Features
+Single static executable. No installer, no runtime dependencies, no background
+service. Lives in the system tray.
 
-- **Region capture** with a dimmed full-screen overlay; drag to select
-- **Floating snip windows**: frameless, topmost, frameless, contain-mode display
-  - `Alt + Left drag` — move
-  - `Alt + Right drag` — resize from any point (no handles)
-  - `Mouse wheel` — zoom (cursor-centered)
-  - `Left drag` (when zoomed) — pan
-  - `Double-click` — toggle fit / 1:1
-  - Right-click — context menu (Save As, Copy, Fit, Always on top, Close)
-  - Hover the bottom for the toolbar
-- **Autosave** to `%UserProfile%\Pictures\snip\snip-YYYYMMDD-HHMMSS.png`
-- **Save As…** opens the native Windows file dialog
-- **Copy** puts the image on the clipboard
-- **Ctrl+V in Explorer / Desktop** writes the clipboard image as
-  `clip-YYYYMMDD-HHMMSS.png` into the active folder (toggleable from the tray menu).
-  Does nothing if the clipboard already contains files — Explorer's own paste wins.
+## Install
+
+Grab `snip.exe` from the [Releases](https://github.com/akinozgen/snip/releases)
+page and run it. Optionally place it under `shell:startup` to launch with
+Windows.
 
 ## Usage
 
-Run `snip.exe` once — it parks in the system tray.
+### Capture
 
-| Trigger | Action |
+Press **`Ctrl + Shift + S`** (or click the tray icon → **New Snip**). The screen
+dims, drag to mark a region, release to confirm. `Esc` or right-click cancels.
+
+Every snip is autosaved to `%UserProfile%\Pictures\snip\snip-<timestamp>.png`
+the moment it is taken — no extra click needed.
+
+### Snip windows
+
+The captured region appears at its original screen position as a frameless,
+topmost window. Interaction model (no visible handles — works anywhere on the
+window):
+
+| Gesture | Action |
 | --- | --- |
-| `Ctrl + Shift + S` | Start a region capture |
-| Tray → **New Snip** | Same as the hotkey |
-| Tray → **Paste image on Ctrl+V** | Toggle the Explorer paste behavior |
-| Tray → **Quit** | Exit |
+| `Alt` + left-drag | Move the window |
+| `Alt` + right-drag | Resize the window |
+| Mouse wheel | Zoom (cursor-anchored, fit ↔ 16×) |
+| Left-drag (when zoomed in) | Pan |
+| Double-click | Toggle fit ↔ 1:1 |
+| Right-click | Context menu |
+| Hover near the bottom | Reveal the action bar |
 
-If the hotkey is already taken by another app, Snip warns once at startup and
-keeps running in tray-only mode.
+The bottom action bar exposes **Save As…** (native dialog), **Copy** (to
+clipboard), and **Close**. The context menu adds **Fit** and an
+**Always on top** toggle — turning it off removes both the topmost flag and
+`WS_EX_NOACTIVATE`, so the window behaves like a normal floating window that
+clicks can raise.
+
+Windows render images in **contain** mode with a dark letterbox — the source
+pixels are always kept; aspect ratio is preserved regardless of window size.
+
+### Paste image to folder
+
+While `Paste image on Ctrl+V` is checked in the tray menu (default on),
+pressing **`Ctrl + V`** while Explorer or the Desktop is focused will:
+
+- Resolve the active folder via the Shell `IShellWindows` COM enumeration
+  (Desktop falls back to `FOLDERID_Desktop`),
+- Skip if the clipboard already has a file list (let Explorer's native paste
+  win),
+- Otherwise read `CF_BITMAP`, encode as PNG, and write
+  `clip-<timestamp>.png` into the folder.
+
+The original `Ctrl+V` keystroke is **not consumed** — the hook only observes.
+On non-Explorer windows the feature is a no-op.
+
+## Tray menu
+
+| Item | Effect |
+| --- | --- |
+| **New Snip** | Equivalent to `Ctrl+Shift+S` |
+| **Paste image on Ctrl+V** | Enable / disable the Explorer paste behavior |
+| **Quit** | Exit |
+
+If the global hotkey is already taken by another app, Snip pops a single
+warning at startup and continues in tray-only mode.
 
 ## Build
+
+Requires the **MSVC Rust toolchain** and the **Windows 10/11 SDK** (the SDK's
+`rc.exe` is used by `winresource` to embed `VERSIONINFO` and the application
+manifest). The easiest way to provision both is the Visual Studio Build Tools
+installer with the "Desktop development with C++" workload.
 
 ```sh
 cargo build --release
 ```
 
-Requires the MSVC toolchain plus the Windows 10/11 SDK (for `rc.exe`, used by
-`winresource` to embed `VERSIONINFO` and the manifest).
+Output: `target\release\snip.exe` (~520 KB, statically linked against the Win32
+APIs only).
 
-The output is `target\release\snip.exe` — copy it anywhere, double-click, done.
+## Source layout
+
+```
+src/
+├── main.rs         entry point, tray, message loop, dispatch
+├── hook.rs         WH_KEYBOARD_LL hook → posts a thread message on Ctrl+V
+├── explorer.rs     IShellWindows / IWebBrowser2 to resolve foreground folder
+├── clipboard_in.rs CF_BITMAP read → CapturedBitmap
+├── capture.rs      GDI BitBlt of virtual desktop region
+├── overlay.rs      dimmed full-screen region-select window
+├── snipwin.rs      frameless topmost image window (zoom / pan / toolbar)
+├── save.rs         PNG encoding, autosave path, native Save As dialog
+└── util.rs         wide-string helpers, modifier-key probes
+```
+
+The application manifest declares **Per-Monitor v2** DPI awareness and the
+UTF-8 active code page; both are embedded at build time.
 
 ## License
 
-MIT — see Cargo.toml for the author block.
+[MIT](LICENSE) — © Akın Özgen
